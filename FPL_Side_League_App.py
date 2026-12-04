@@ -703,7 +703,7 @@ def manual_pairing_editor(round_key, eligible_ids, entry_to_team):
 # UI
 # -----------------------------
 st.title("⚽ FPL Side-League Tracker")
-st.caption(f"Classic League ID: {cfg['league_id']} • CL open R16 draw v5.4")
+st.caption(f"Classic League ID: {cfg['league_id']} • CL open R16 draw v5.5")
 
 try:
     league_meta, gw_df, members_df, gw_now = build_gw_data(int(cfg["league_id"]))
@@ -1292,13 +1292,59 @@ with tab5:
             st.success("Round of 16 draw is saved.")
 
     # QUARTERFINALS
-    r16_winners = round_winners(
-        knockout.get("Round of 16", []),
-        cfg["cl_round_of_16_gws"],
-        gw_df, gw_now
-    )
+    # Resolve all eight R16 ties explicitly so the Admin tab never fails silently.
+    # If a tie cannot be resolved, show it to the commissioner instead of simply
+    # hiding the Quarterfinal draw controls.
+    r16_pairs = knockout.get("Round of 16", [])
+    r16_winners = []
+    r16_unresolved = []
 
-    if r16_winners:
+    if r16_pairs and cfg["cl_round_of_16_gws"]:
+        r16_complete = gw_now >= max(cfg["cl_round_of_16_gws"])
+
+        if r16_complete:
+            for a, b in r16_pairs:
+                a = int(a)
+                b = int(b)
+
+                winner, sa, sb, reason = fixture_result(
+                    gw_df,
+                    a,
+                    b,
+                    cfg["cl_round_of_16_gws"]
+                )
+
+                if winner is None:
+                    r16_unresolved.append({
+                        "Team 1": entry_to_team.get(a, str(a)),
+                        "Team 2": entry_to_team.get(b, str(b)),
+                        "Aggregate": f"{sa}-{sb}",
+                        "Status": "Unresolved"
+                    })
+                else:
+                    r16_winners.append(int(winner))
+
+    st.markdown("#### R16 resolution status")
+
+    if len(r16_winners) == 8:
+        st.success("✅ Round of 16 complete — 8/8 winners resolved")
+    else:
+        st.info(
+            f"Round of 16 winners resolved: "
+            f"{len(r16_winners)}/8"
+        )
+
+    if r16_unresolved:
+        st.warning(
+            "The following R16 matchup(s) still require a tiebreak/manual ruling:"
+        )
+        st.dataframe(
+            pd.DataFrame(r16_unresolved),
+            use_container_width=True,
+            hide_index=True
+        )
+
+    if len(r16_winners) == 8:
         st.markdown("#### Quarterfinal qualifiers")
         st.dataframe(
             pd.DataFrame([
@@ -1316,6 +1362,7 @@ with tab5:
                 horizontal=True,
                 key="qf_draw_method"
             )
+
             if qf_mode == "Auto-draw":
                 if st.button("🎲 Auto-draw Quarterfinals"):
                     knockout["Quarterfinal"] = random_open_draw(r16_winners)
@@ -1323,10 +1370,20 @@ with tab5:
                     save_config(cfg)
                     st.success("Quarterfinal draw saved.")
                     st.rerun()
+
             else:
-                qf_pairs = manual_pairing_editor("Quarterfinal", r16_winners, entry_to_team)
+                qf_pairs = manual_pairing_editor(
+                    "Quarterfinal",
+                    r16_winners,
+                    entry_to_team
+                )
+
                 if st.button("Save manual Quarterfinal draw"):
-                    ok, msg = validate_manual_pairings(qf_pairs, r16_winners)
+                    ok, msg = validate_manual_pairings(
+                        qf_pairs,
+                        r16_winners
+                    )
+
                     if ok:
                         knockout["Quarterfinal"] = qf_pairs
                         cfg["knockout_pairings"] = knockout
